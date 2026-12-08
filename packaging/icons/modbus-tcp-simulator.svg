@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Original artwork for the Modbus TCP Simulator Linux packages. LGPL-3.0-only, same as the project. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Modbus TCP Simulator</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f3a5f"/>
+      <stop offset="1" stop-color="#12233b"/>
+    </linearGradient>
+  </defs>
+  <!-- device body -->
+  <rect x="16" y="16" width="224" height="224" rx="36" fill="url(#bg)"/>
+  <!-- scope screen -->
+  <rect x="40" y="40" width="176" height="104" rx="12" fill="#0b1522" stroke="#3d5f8c" stroke-width="4"/>
+  <!-- simulated signal: a ramp into a square wave -->
+  <polyline points="52,124 76,124 100,68 124,68 124,116 148,116 148,68 172,68 172,116 204,116"
+            fill="none" stroke="#3ddc97" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- holding registers -->
+  <rect x="40"  y="164" width="36" height="36" rx="6" fill="#f2b134"/>
+  <rect x="86"  y="164" width="36" height="36" rx="6" fill="#e8edf3"/>
+  <rect x="132" y="164" width="36" height="36" rx="6" fill="#e8edf3"/>
+  <rect x="178" y="164" width="36" height="36" rx="6" fill="#f2b134"/>
+  <!-- bus line with drops to every register -->
+  <path d="M58 200v16M104 200v16M150 200v16M196 200v16M40 218h176"
+        fill="none" stroke="#7fa6d6" stroke-width="6" stroke-linecap="round"/>
+</svg>

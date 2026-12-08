@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Modbus TCP Simulator
+GenericName=Modbus TCP Device Simulator
+Comment=Simulate Modbus TCP devices such as frequency drives for PLC software testing
+Exec=modbus-tcp-simulator
+Icon=modbus-tcp-simulator
+Terminal=false
+Categories=Development;Engineering;
+Keywords=modbus;tcp;plc;simulator;drive;automation;
+StartupNotify=true
+StartupWMClass=Modbus TCP Simulator HMI

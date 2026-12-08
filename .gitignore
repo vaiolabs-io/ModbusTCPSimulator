@@ -5,3 +5,4 @@ dist/
 *.pdf
 documentation/Requirements.md
 *.csv
+build/

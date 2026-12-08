@@ -1,0 +1,144 @@
+# nfpm recipe for the .deb and .rpm packages. Run through the Makefile
+# (`make deb`, `make rpm`, `make packages`) from the repository root: every
+# `src` below is relative to it, and the ${...} variables are exported by make.
+#
+#   PKG_VERSION  package version, already normalised for dpkg and rpm
+#   PKG_ARCH     Go architecture name (amd64, arm64); nfpm maps it per format
+#   GLIBC_MIN    highest GLIBC_x.y symbol version the built binaries need
+
+name: modbus-tcp-simulator
+arch: ${PKG_ARCH}
+platform: linux
+version: ${PKG_VERSION}
+version_schema: none
+section: electronics
+priority: optional
+maintainer: Roelof Jan Boer <r.j.boer2@gmail.com>
+vendor: Roelof Jan Boer
+homepage: https://github.com/rjboer/ModbusTCPSimulator
+license: LGPL-3.0-only
+description: |-
+  Modbus TCP device simulator for PLC software testing
+  Simulates Modbus TCP devices, frequency drives in particular, so that PLC
+  software can be developed and debugged without the physical hardware.
+  This package ships the graphical simulator (modbus-tcp-simulator), an
+  interactive command-line mock server (modbus-tcp-mockserver) and device
+  profiles for common drives under /usr/share/modbus-tcp-simulator/configs.
+
+# Source files come from a checkout with an arbitrary umask; normalise group
+# and other write bits away (0664 -> 0644, 0775 -> 0755).
+umask: 0o022
+
+contents:
+  - src: bin/modbus-tcp-simulator
+    dst: /usr/bin/modbus-tcp-simulator
+    file_info: {mode: 0755}
+  - src: bin/modbus-tcp-mockserver
+    dst: /usr/bin/modbus-tcp-mockserver
+    file_info: {mode: 0755}
+
+  # Read-only device profiles; the programs look them up here.
+  - dst: /usr/share/modbus-tcp-simulator
+    type: dir
+    file_info: {mode: 0755}
+  - src: configs/
+    dst: /usr/share/modbus-tcp-simulator/configs/
+    type: tree
+
+  - src: packaging/modbus-tcp-simulator.desktop
+    dst: /usr/share/applications/modbus-tcp-simulator.desktop
+    file_info: {mode: 0644}
+  - src: packaging/icons/modbus-tcp-simulator.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/modbus-tcp-simulator.svg
+    file_info: {mode: 0644}
+  - src: packaging/icons/modbus-tcp-simulator-48.png
+    dst: /usr/share/icons/hicolor/48x48/apps/modbus-tcp-simulator.png
+    file_info: {mode: 0644}
+  - src: packaging/icons/modbus-tcp-simulator-128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/modbus-tcp-simulator.png
+    file_info: {mode: 0644}
+  - src: packaging/icons/modbus-tcp-simulator-256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/modbus-tcp-simulator.png
+    file_info: {mode: 0644}
+
+  # Debian: machine-readable copyright (points at common-licenses/LGPL-3) and
+  # the changelog policy asks for; make writes it for the version being built.
+  - src: build/changelog.gz
+    dst: /usr/share/doc/modbus-tcp-simulator/changelog.gz
+    packager: deb
+    file_info: {mode: 0644}
+  - src: packaging/copyright
+    dst: /usr/share/doc/modbus-tcp-simulator/copyright
+    packager: deb
+    file_info: {mode: 0644}
+  - src: Readme.md
+    dst: /usr/share/doc/modbus-tcp-simulator/README.md
+    packager: deb
+    file_info: {mode: 0644}
+
+  # RPM: licence text in %license, readme in %doc. The directories are listed
+  # so that rpm owns them and removes them again on uninstall.
+  - dst: /usr/share/licenses/modbus-tcp-simulator
+    type: dir
+    packager: rpm
+    file_info: {mode: 0755}
+  - dst: /usr/share/doc/modbus-tcp-simulator
+    type: dir
+    packager: rpm
+    file_info: {mode: 0755}
+  - src: LICENSE
+    dst: /usr/share/licenses/modbus-tcp-simulator/LICENSE
+    type: license
+    packager: rpm
+    file_info: {mode: 0644}
+  - src: Readme.md
+    dst: /usr/share/doc/modbus-tcp-simulator/README.md
+    type: doc
+    packager: rpm
+    file_info: {mode: 0644}
+
+# Runs after every install and upgrade: lets a normal user bind Modbus port 502
+# (file capability cap_net_bind_service on both programs). nfpm cannot declare
+# file capabilities in the package itself (no rpm %caps), hence the script.
+scripts:
+  postinstall: packaging/postinstall.sh
+
+# Runtime libraries of the GUI: one package per NEEDED entry of the binary
+# (libm and libresolv are part of glibc). nfpm does not scan binaries, so the
+# list is maintained by hand: check it with `make deps-check` after a Fyne
+# upgrade. libgl1 / mesa-libGL also pull in the Mesa drivers on a minimal
+# system. libcap2-bin / libcap provide setcap for the post-install script.
+overrides:
+  deb:
+    depends:
+      - libc6 (>= ${GLIBC_MIN})
+      - libcap2-bin
+      - libgl1
+      - libx11-6
+      - libxcursor1
+      - libxi6
+      - libxinerama1
+      - libxrandr2
+      - libxxf86vm1
+  # RPM: the soname capabilities rpmbuild would generate itself, so the same
+  # list resolves on Fedora and on RHEL/Rocky/Alma. mesa-libGL is named
+  # explicitly because libGL.so.1 alone (libglvnd) brings no driver.
+  rpm:
+    depends:
+      - glibc >= ${GLIBC_MIN}
+      - libcap
+      - mesa-libGL
+      - libGL.so.1()(64bit)
+      - libX11.so.6()(64bit)
+      - libXcursor.so.1()(64bit)
+      - libXi.so.6()(64bit)
+      - libXinerama.so.1()(64bit)
+      - libXrandr.so.2()(64bit)
+      - libXxf86vm.so.1()(64bit)
+
+deb:
+  compression: xz
+rpm:
+  group: Applications/Engineering
+  summary: Modbus TCP device simulator for PLC software testing
+  compression: xz
