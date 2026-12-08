@@ -130,3 +130,130 @@ jobs:
         with:
           name: ${{ matrix.artifact_name }}
           path: dist/${{ matrix.bundle_name }}.zip
+
+  linux-packages:
+    name: Linux packages (${{ matrix.arch }})
+    runs-on: ${{ matrix.runs_on }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runs_on: ubuntu-24.04
+          - arch: arm64
+            runs_on: ubuntu-24.04-arm
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      # The docker-* targets build inside packaging/Dockerfile (AlmaLinux 9,
+      # glibc 2.34) so the packages install on every supported distribution.
+      - name: Run tests in the build container
+        run: make docker-test
+
+      - name: Build .deb and .rpm
+        shell: bash
+        run: |
+          # Tag builds use the tag as package version; everything else lets
+          # the Makefile derive one from git describe.
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            make docker-packages VERSION="$GITHUB_REF_NAME"
+          else
+            make docker-packages
+          fi
+          ls -l dist
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: modbus-tcp-simulator-linux-packages-${{ matrix.arch }}
+          path: |
+            dist/*.deb
+            dist/*.rpm
+          if-no-files-found: error
+
+  linux-packages-smoke:
+    name: Install test (${{ matrix.image }}, ${{ matrix.arch }})
+    needs: linux-packages
+    runs-on: ${{ matrix.runs_on }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "debian:12", family: deb, arch: amd64, runs_on: ubuntu-24.04 }
+          - { image: "debian:13", family: deb, arch: amd64, runs_on: ubuntu-24.04 }
+          - { image: "ubuntu:22.04", family: deb, arch: amd64, runs_on: ubuntu-24.04 }
+          - { image: "ubuntu:24.04", family: deb, arch: amd64, runs_on: ubuntu-24.04 }
+          - { image: "fedora:latest", family: rpm, arch: amd64, runs_on: ubuntu-24.04 }
+          - { image: "rockylinux/rockylinux:9", family: rpm, arch: amd64, runs_on: ubuntu-24.04 }
+          - { image: "almalinux:9", family: rpm, arch: amd64, runs_on: ubuntu-24.04 }
+          - { image: "debian:12", family: deb, arch: arm64, runs_on: ubuntu-24.04-arm }
+          - { image: "almalinux:9", family: rpm, arch: arm64, runs_on: ubuntu-24.04-arm }
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v8
+        with:
+          name: modbus-tcp-simulator-linux-packages-${{ matrix.arch }}
+          path: dist
+
+      - name: Install, run, and remove the package
+        shell: bash
+        env:
+          IMAGE: ${{ matrix.image }}
+          FAMILY: ${{ matrix.family }}
+        run: |
+          cat > "$RUNNER_TEMP/smoke.sh" <<'SMOKE'
+          set -eu
+          case "$1" in
+            deb)
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -q
+              apt-get install -y --no-install-recommends /pkgs/*.deb
+              ;;
+            rpm)
+              dnf install -y /pkgs/*.rpm
+              ;;
+            *)
+              echo "unknown package family: $1" >&2
+              exit 2
+              ;;
+          esac
+
+          test -x /usr/bin/modbus-tcp-simulator
+          test -f /usr/share/applications/modbus-tcp-simulator.desktop
+          modbus-tcp-mockserver -h
+
+          # The CLI must find the shipped profiles without any configuration.
+          menu="$(echo q | modbus-tcp-mockserver 2>&1 || true)"
+          echo "$menu"
+          echo "$menu" | grep -q "Config scan root: /usr/share/modbus-tcp-simulator/configs"
+
+          ldd /usr/bin/modbus-tcp-simulator > /tmp/ldd.txt
+          cat /tmp/ldd.txt
+          if grep -q "not found" /tmp/ldd.txt; then
+            echo "modbus-tcp-simulator has unresolved shared libraries" >&2
+            exit 1
+          fi
+
+          case "$1" in
+            deb) apt-get remove -y modbus-tcp-simulator ;;
+            rpm) dnf remove -y modbus-tcp-simulator ;;
+          esac
+          test ! -e /usr/bin/modbus-tcp-simulator
+          SMOKE
+          docker run --rm \
+            -v "$PWD/dist:/pkgs:ro" \
+            -v "$RUNNER_TEMP/smoke.sh:/smoke.sh:ro" \
+            "$IMAGE" sh /smoke.sh "$FAMILY"

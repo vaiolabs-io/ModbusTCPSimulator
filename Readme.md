@@ -61,6 +61,8 @@ The simulator uses JSON configuration files to define device behavior and regist
 
 The application searches for config files under the repository `configs/` directory, making it easy to keep multiple device definitions together in one place. This makes it straightforward to build a test bench with several simulated drives.
 
+When installed from a Linux package the profiles live in system and per-user directories instead. See [Linux](#linux).
+
 ## Project Layout
 
 The repository now follows a more conventional Go project layout:
@@ -70,8 +72,9 @@ The repository now follows a more conventional Go project layout:
 - `internal/modbus` contains the Modbus runtime and simulator logic
 - `internal/app` contains shared application/runtime glue for the HMI
 - `configs/` contains device JSON configurations and related notes
-- `documentation/` contains requirements and project documentation
 - `build.ps1` builds Windows binaries into `bin/`
+- `Makefile` builds and tests on Linux and produces the `.deb` and `.rpm` packages in `dist/`
+- `packaging/` contains the Linux package recipe, build container, desktop entry, and icons
 
 ## License
 
@@ -97,11 +100,102 @@ If you use the simulator professionally, I would appreciate a connection request
 - creating repeatable test environments
 - testing customer-specific device mappings
 
+## Linux
+
+Releases include a `.deb` and an `.rpm` package next to the zip bundles. They are built for Debian 12/13, Ubuntu 22.04/24.04, current Fedora, and Rocky/AlmaLinux 9.
+
+Download the package for your distribution from the release page and install it from the local file:
+
+```sh
+# Debian / Ubuntu
+sudo apt install ./modbus-tcp-simulator_<version>_amd64.deb
+
+# Fedora / Rocky / AlmaLinux
+sudo dnf install ./modbus-tcp-simulator-<version>-1.x86_64.rpm
+```
+
+The package installs:
+
+- `modbus-tcp-simulator`, the GUI. It also shows up in the desktop menu as "Modbus TCP Simulator".
+- `modbus-tcp-mockserver`, the CLI simulator.
+- the shipped device profiles in `/usr/share/modbus-tcp-simulator/configs/` (read-only).
+
+### Where Profiles Live On Linux
+
+The simulator uses the first location that applies:
+
+1. the directory named by the `MODBUS_SIM_CONFIG_DIR` environment variable
+2. a `configs/` directory next to the working directory or the executable (zip bundle, repository checkout)
+3. `~/.config/modbus-tcp-simulator/configs/` (or `$XDG_CONFIG_HOME/modbus-tcp-simulator/configs/`) once it contains a profile
+4. `/usr/share/modbus-tcp-simulator/configs/`
+
+If none of these holds a valid profile, a default one is created in the per-user directory.
+
+The shipped profiles are read-only. When you change one in the CLI and save it, the changed copy is written to your per-user directory under the same relative path. From then on the per-user directory is used, with the shipped profiles still listed alongside; a per-user file replaces the shipped file with the same path. Delete the per-user file to get the shipped profile back.
+
+To add your own device, drop a `*_c.json` file into `~/.config/modbus-tcp-simulator/configs/`, or point the simulator at another directory:
+
+```sh
+MODBUS_SIM_CONFIG_DIR=/path/to/my/configs modbus-tcp-mockserver
+```
+
+### Port 502 On Linux
+
+The shipped profiles use the standard Modbus port 502. On Linux, ports below 1024 need elevated privileges.
+
+- Installed from the `.deb` or `.rpm`: the package gives the two installed programs the `cap_net_bind_service` capability, so a normal user can use port 502 without `sudo`.
+- Zip bundle, a binary you built yourself, or a system where the capability could not be set: when the configured port is refused, the simulator automatically listens on port 50234 instead (the next free port up to 50249 if you run several instances).
+
+The port actually in use is shown in the log, in the CLI `Server:` line and in the GUI status, for example `127.0.0.1:50234 (fallback from 502)`. The fallback is never written back to the profile. Run the simulator as root (`sudo`) to use the configured port, or set a port of 1024 or higher in the profile to choose your own.
+
+### Building On Linux
+
+Building needs Go 1.25 or newer (https://go.dev/dl/), a C compiler, and the X11/OpenGL development headers used by Fyne:
+
+```sh
+# Debian / Ubuntu
+sudo apt install gcc make pkg-config libgl1-mesa-dev libx11-dev libxcursor-dev \
+  libxrandr-dev libxinerama-dev libxi-dev libxxf86vm-dev
+
+# Fedora
+sudo dnf install gcc make mesa-libGL-devel libX11-devel libXcursor-devel \
+  libXrandr-devel libXinerama-devel libXi-devel libXxf86vm-devel
+```
+
+Then, from the repository root:
+
+```sh
+make build      # bin/modbus-tcp-simulator and bin/modbus-tcp-mockserver
+make test       # run the tests
+make packages   # dist/*.deb and dist/*.rpm
+make clean
+```
+
+Binaries and packages built this way need the glibc of the build machine or newer. The release packages are built in a container with an older glibc so they install on all the distributions listed above. To build them the same way you only need Docker:
+
+```sh
+make docker-packages
+```
+
+The package version comes from the latest git tag. Override it with `make packages VERSION=1.2.3`.
+
+### Uninstall
+
+```sh
+# Debian / Ubuntu
+sudo apt remove modbus-tcp-simulator
+
+# Fedora / Rocky / AlmaLinux
+sudo dnf remove modbus-tcp-simulator
+```
+
+Your own profiles in `~/.config/modbus-tcp-simulator/` are not touched. Remove that directory by hand if you no longer need them.
+
 ## Running The Simulator
 
 Start the application and choose the device you want to simulate from the startup menu.
 
-Build from the repository root:
+On Windows, build from the repository root:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1 -Target all
@@ -117,6 +211,20 @@ Run the CLI:
 
 ```powershell
 .\bin\mockserver.exe
+```
+
+On Linux, either install the package (see [Linux](#linux)) and run `modbus-tcp-simulator` or `modbus-tcp-mockserver`, or build from the repository root:
+
+```sh
+make build
+./bin/modbus-tcp-simulator
+./bin/modbus-tcp-mockserver
+```
+
+The CLI can also start one specific profile directly:
+
+```sh
+modbus-tcp-mockserver -config /path/to/device_c.json
 ```
 
 During runtime, you can:

@@ -10,6 +10,49 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  version:
+    name: Determine Version
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    outputs:
+      tag_name: ${{ steps.tag.outputs.tag_name }}
+      tag_exists: ${{ steps.tag.outputs.tag_exists }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Determine next version tag
+        id: tag
+        shell: bash
+        run: |
+          git fetch --tags --force
+          existing="$(git tag --points-at "$GITHUB_SHA" -l 'v*' --sort=-version:refname | head -n 1)"
+          if [[ -n "$existing" ]]; then
+            echo "tag_name=$existing" >> "$GITHUB_OUTPUT"
+            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          latest="$(git tag -l 'v*' --sort=-version:refname | head -n 1)"
+          if [[ -z "$latest" ]]; then
+            next="v0.1.0"
+          elif [[ "$latest" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            major="${BASH_REMATCH[1]}"
+            minor="${BASH_REMATCH[2]}"
+            patch="${BASH_REMATCH[3]}"
+            next="v${major}.${minor}.$((patch + 1))"
+          else
+            echo "Latest tag '$latest' is not semver-like (vX.Y.Z)."
+            exit 1
+          fi
+          echo "tag_name=$next" >> "$GITHUB_OUTPUT"
+          echo "tag_exists=false" >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runs_on }}
@@ -130,16 +173,12 @@ jobs:
           name: ${{ matrix.artifact_name }}
           path: dist/${{ matrix.bundle_name }}.zip
 
-  release:
-    name: Tag And Release
-    needs: build
+  packages:
+    name: Linux packages
+    needs: version
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
-      actions: read
-
-    outputs:
-      tag_name: ${{ steps.tag.outputs.tag_name }}
+      contents: read
 
     steps:
       - name: Checkout
@@ -147,38 +186,98 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Determine next version tag
-        id: tag
-        shell: bash
-        run: |
-          git fetch --tags --force
-          existing="$(git tag --points-at "$GITHUB_SHA" -l 'v*' --sort=-version:refname | head -n 1)"
-          if [[ -n "$existing" ]]; then
-            echo "tag_name=$existing" >> "$GITHUB_OUTPUT"
-            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          latest="$(git tag -l 'v*' --sort=-version:refname | head -n 1)"
-          if [[ -z "$latest" ]]; then
-            next="v0.1.0"
-          elif [[ "$latest" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            major="${BASH_REMATCH[1]}"
-            minor="${BASH_REMATCH[2]}"
-            patch="${BASH_REMATCH[3]}"
-            next="v${major}.${minor}.$((patch + 1))"
-          else
-            echo "Latest tag '$latest' is not semver-like (vX.Y.Z)."
-            exit 1
-          fi
-          echo "tag_name=$next" >> "$GITHUB_OUTPUT"
-          echo "tag_exists=false" >> "$GITHUB_OUTPUT"
-
-      - name: Create and push tag
-        if: steps.tag.outputs.tag_exists != 'true'
+      # Builds inside packaging/Dockerfile (AlmaLinux 9, glibc 2.34) so the
+      # packages install on every supported distribution.
+      - name: Build .deb and .rpm
         shell: bash
         env:
-          TAG_NAME: ${{ steps.tag.outputs.tag_name }}
+          VERSION: ${{ needs.version.outputs.tag_name }}
+        run: |
+          make docker-packages VERSION="$VERSION"
+          ls -l dist
+
+      - name: Install, run, and remove the packages
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/smoke.sh" <<'SMOKE'
+          set -eu
+          case "$1" in
+            deb)
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -q
+              apt-get install -y --no-install-recommends /pkgs/*.deb
+              ;;
+            rpm)
+              dnf install -y /pkgs/*.rpm
+              ;;
+            *)
+              echo "unknown package family: $1" >&2
+              exit 2
+              ;;
+          esac
+
+          test -x /usr/bin/modbus-tcp-simulator
+          test -f /usr/share/applications/modbus-tcp-simulator.desktop
+          modbus-tcp-mockserver -h
+
+          # The CLI must find the shipped profiles without any configuration.
+          menu="$(echo q | modbus-tcp-mockserver 2>&1 || true)"
+          echo "$menu"
+          echo "$menu" | grep -q "Config scan root: /usr/share/modbus-tcp-simulator/configs"
+
+          ldd /usr/bin/modbus-tcp-simulator > /tmp/ldd.txt
+          cat /tmp/ldd.txt
+          if grep -q "not found" /tmp/ldd.txt; then
+            echo "modbus-tcp-simulator has unresolved shared libraries" >&2
+            exit 1
+          fi
+
+          case "$1" in
+            deb) apt-get remove -y modbus-tcp-simulator ;;
+            rpm) dnf remove -y modbus-tcp-simulator ;;
+          esac
+          test ! -e /usr/bin/modbus-tcp-simulator
+          SMOKE
+          smoke() {
+            docker run --rm \
+              -v "$PWD/dist:/pkgs:ro" \
+              -v "$RUNNER_TEMP/smoke.sh:/smoke.sh:ro" \
+              "$1" sh /smoke.sh "$2"
+          }
+          # The oldest supported release of each family.
+          smoke debian:12 deb
+          smoke almalinux:9 rpm
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: modbus-tcp-simulator-linux-packages
+          path: |
+            dist/*.deb
+            dist/*.rpm
+          if-no-files-found: error
+  release:
+    name: Tag And Release
+    needs: [version, build, packages]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+
+    outputs:
+      tag_name: ${{ needs.version.outputs.tag_name }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Create and push tag
+        if: needs.version.outputs.tag_exists != 'true'
+        shell: bash
+        env:
+          TAG_NAME: ${{ needs.version.outputs.tag_name }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -194,14 +293,20 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ steps.tag.outputs.tag_name }}
+          TAG_NAME: ${{ needs.version.outputs.tag_name }}
         run: |
           shopt -s globstar nullglob
-          assets=(release-artifacts/**/*.zip)
-          if [ ${#assets[@]} -eq 0 ]; then
+          zips=(release-artifacts/**/*.zip)
+          packages=(release-artifacts/**/*.deb release-artifacts/**/*.rpm)
+          if [ ${#zips[@]} -eq 0 ]; then
             echo "No release archives found."
             exit 1
           fi
+          if [ ${#packages[@]} -eq 0 ]; then
+            echo "No Linux packages (.deb/.rpm) found."
+            exit 1
+          fi
+          assets=("${zips[@]}" "${packages[@]}")
 
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" "${assets[@]}" --clobber
