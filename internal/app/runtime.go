@@ -6,7 +6,6 @@ import (
 	"io"
 	"log"
 	"os"
-	"path/filepath"
 	"sync"
 
 	"modbustcpipserver/internal/modbus"
@@ -53,29 +52,9 @@ func (r *Runtime) SetRoot(root string) {
 }
 
 func (r *Runtime) Discover() (modbus.DiscoveryResult, error) {
-	discovery, err := modbus.DiscoverConfigs(r.root)
+	discovery, err := DiscoverConfigs(r.root, r.logger)
 	if err != nil {
-		return modbus.DiscoveryResult{}, fmt.Errorf("scan configs in %s: %w", r.root, err)
-	}
-
-	if len(discovery.Valid) == 0 {
-		defaultPath := filepath.Join(r.root, "config.default_c.json")
-		cfg, rendered, created, err := modbus.LoadOrCreateConfig(defaultPath)
-		if err != nil {
-			return modbus.DiscoveryResult{}, err
-		}
-		if created {
-			r.logger.Printf("no valid JSON server configs found under %s", r.root)
-			r.logger.Printf("created default profile config at %q", defaultPath)
-			r.logger.Printf("generated config:\n%s", rendered)
-		}
-
-		discovery.Valid = append(discovery.Valid, modbus.DiscoveredConfig{
-			Path:     defaultPath,
-			RelPath:  "config.default_c.json",
-			Config:   cfg,
-			Rendered: rendered,
-		})
+		return modbus.DiscoveryResult{}, err
 	}
 
 	r.mu.Lock()
@@ -182,6 +161,20 @@ func (r *Runtime) SyncState() (bool, error) {
 	err := r.lastAsyncErr
 	r.lastAsyncErr = nil
 	return r.server != nil, err
+}
+
+// Endpoint returns where the running server listens. It reports false while
+// no server is running or its listener is not bound yet.
+func (r *Runtime) Endpoint() (modbus.Endpoint, bool) {
+	r.mu.Lock()
+	r.syncServerLocked()
+	server := r.server
+	r.mu.Unlock()
+
+	if server == nil {
+		return modbus.Endpoint{}, false
+	}
+	return server.Endpoint()
 }
 
 func (r *Runtime) LogsSince(offset int) ([]string, int) {

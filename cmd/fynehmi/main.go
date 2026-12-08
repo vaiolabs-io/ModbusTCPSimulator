@@ -36,7 +36,10 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	configRoot := app2.ConfigRoot(appRoot)
+	configRoot, err := app2.ResolveConfigRoot()
+	if err != nil {
+		panic(err)
+	}
 
 	ui := app.NewWithID("rjboer.modbus-tcp-simulator.hmi")
 	prefs := ui.Preferences()
@@ -273,6 +276,7 @@ func main() {
 		stopButton.Refresh()
 	}
 
+	shownEndpoint := ""
 	refreshTelemetry = func() {
 		running, runtimeErr := runtime.SyncState()
 		if runtimeErr != nil {
@@ -281,11 +285,26 @@ func main() {
 		}
 		updateServerControls(running)
 
+		endpointText := ""
+		if endpoint, ok := runtime.Endpoint(); ok {
+			endpointText = endpoint.String()
+		}
+		if endpointText != shownEndpoint {
+			shownEndpoint = endpointText
+			if endpointText != "" {
+				refreshStatus(fmt.Sprintf("Running on %s", endpointText))
+			}
+		}
+
 		lines, _ := runtime.LogsSince(0)
 		logView.SetText(strings.Join(lines, "\n"))
 
 		snapshot := runtime.TrafficSnapshot()
-		trafficSummary.SetText(formatTrafficSummary(snapshot))
+		trafficText := formatTrafficSummary(snapshot)
+		if endpointText != "" {
+			trafficText = fmt.Sprintf("Listening on      %s\n%s", endpointText, trafficText)
+		}
+		trafficSummary.SetText(trafficText)
 
 		connectionRows = buildConnectionRows(snapshot.Connections)
 		connectionList.Refresh()
@@ -370,8 +389,8 @@ func main() {
 			updateServerControls(false)
 			return
 		}
-		refreshTelemetry()
 		refreshStatus("Server running")
+		refreshTelemetry()
 	}
 
 	stopButton.OnTapped = func() {

@@ -81,35 +81,14 @@ func resolveConfig(configPath string, logger *log.Logger) (modbus.Config, string
 		return updatedCfg, path, nil
 	}
 
-	projectRoot, err := app2.DetectProjectRoot()
+	configRoot, err := app2.ResolveConfigRoot()
 	if err != nil {
 		return modbus.Config{}, "", fmt.Errorf("determine scan root: %w", err)
 	}
-	configRoot := app2.ConfigRoot(projectRoot)
 
-	discovery, err := modbus.DiscoverConfigs(configRoot)
+	discovery, err := app2.DiscoverConfigs(configRoot, logger)
 	if err != nil {
-		return modbus.Config{}, "", fmt.Errorf("scan configs in %s: %w", configRoot, err)
-	}
-
-	if len(discovery.Valid) == 0 {
-		defaultPath := filepath.Join(configRoot, "config.default_c.json")
-		cfg, renderedConfig, created, err := modbus.LoadOrCreateConfig(defaultPath)
-		if err != nil {
-			return modbus.Config{}, "", err
-		}
-		if created {
-			logger.Printf("no valid JSON server configs found under %s", configRoot)
-			logger.Printf("created default profile config at %q", defaultPath)
-			logger.Printf("generated config:\n%s", renderedConfig)
-		}
-
-		discovery.Valid = append(discovery.Valid, modbus.DiscoveredConfig{
-			Path:     defaultPath,
-			RelPath:  "config.default_c.json",
-			Config:   cfg,
-			Rendered: renderedConfig,
-		})
+		return modbus.Config{}, "", err
 	}
 
 	return chooseDiscoveredConfig(discovery)
@@ -206,9 +185,14 @@ func configureSelectedConfig(reader *bufio.Reader, selected modbus.DiscoveredCon
 				return modbus.Config{}, "", false, err
 			}
 		case "3":
-			if err := modbus.SaveConfig(selected.Path, cfg); err != nil {
+			savedPath, err := app2.SaveConfig(selected, cfg)
+			if err != nil {
 				fmt.Printf("Save failed: %v\n", err)
 				continue
+			}
+			if savedPath != selected.Path {
+				fmt.Printf("%s is not writable; saving to the user config dir instead.\n", selected.Path)
+				selected.Path = savedPath
 			}
 			fmt.Printf("Config saved to %s\n", selected.Path)
 		case "4":
@@ -281,6 +265,15 @@ func runRuntimeMenu(ctx context.Context, stop context.CancelFunc, server *modbus
 	reader := bufio.NewReader(os.Stdin)
 	cfg := server.Config()
 
+	select {
+	case <-server.Ready():
+	case <-ctx.Done():
+		return ctx.Err()
+	case err := <-serverErr:
+		return err
+	}
+	endpoint, _ := server.Endpoint()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -295,7 +288,7 @@ func runRuntimeMenu(ctx context.Context, stop context.CancelFunc, server *modbus
 
 		printMenuHeader()
 		fmt.Println()
-		fmt.Printf("Server: %s | %s | %s:%d\n", cfg.Name, cfg.DeviceType, cfg.ListenAddress, cfg.Port)
+		fmt.Printf("Server: %s | %s | %s\n", cfg.Name, cfg.DeviceType, endpoint)
 		fmt.Println("1. Log")
 		fmt.Println("2. Export log")
 		fmt.Println("3. Register Map")

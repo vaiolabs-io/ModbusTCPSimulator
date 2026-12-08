@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -37,6 +38,9 @@ type Server struct {
 	listener     net.Listener
 	activeClient atomic.Int32
 	traffic      *trafficCollector
+	endpoint     atomic.Pointer[Endpoint]
+	ready        chan struct{}
+	readyOnce    sync.Once
 }
 
 func NewServer(cfg Config, logger *log.Logger) *Server {
@@ -45,7 +49,23 @@ func NewServer(cfg Config, logger *log.Logger) *Server {
 		store:   NewDataStore(cfg),
 		logger:  logger,
 		traffic: newTrafficCollector(time.Now()),
+		ready:   make(chan struct{}),
 	}
+}
+
+// Ready is closed once the server is listening.
+func (s *Server) Ready() <-chan struct{} {
+	return s.ready
+}
+
+// Endpoint returns where the server listens. It reports false until the
+// listener is bound.
+func (s *Server) Endpoint() (Endpoint, bool) {
+	endpoint := s.endpoint.Load()
+	if endpoint == nil {
+		return Endpoint{}, false
+	}
+	return *endpoint, true
 }
 
 func (s *Server) Config() Config {
@@ -85,13 +105,14 @@ func (s *Server) SetInputRegister(address uint16, value uint16) error {
 }
 
 func (s *Server) ListenAndServe(ctx context.Context) error {
-	address := fmt.Sprintf("%s:%d", s.cfg.ListenAddress, s.cfg.Port)
-	listener, err := net.Listen("tcp", address)
+	listener, port, err := listenWithFallback(net.Listen, s.cfg.ListenAddress, s.cfg.Port, s.logger)
 	if err != nil {
-		return fmt.Errorf("listen on %s: %w", address, err)
+		return err
 	}
 	s.listener = listener
-	s.logger.Printf("modbus server listening on %s", address)
+	s.endpoint.Store(&Endpoint{Address: s.cfg.ListenAddress, Port: port, ConfiguredPort: s.cfg.Port})
+	s.readyOnce.Do(func() { close(s.ready) })
+	s.logger.Printf("modbus server listening on %s:%d", s.cfg.ListenAddress, port)
 
 	go func() {
 		<-ctx.Done()

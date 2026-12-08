@@ -27,6 +27,11 @@ type DiscoveryResult struct {
 	Invalid []InvalidConfig
 }
 
+// IsConfigFileName reports whether a file name is picked up by DiscoverConfigs.
+func IsConfigFileName(name string) bool {
+	return strings.HasSuffix(strings.ToLower(name), "c.json")
+}
+
 func DiscoverConfigs(root string) (DiscoveryResult, error) {
 	result := DiscoveryResult{Root: root}
 
@@ -37,7 +42,7 @@ func DiscoverConfigs(root string) (DiscoveryResult, error) {
 		if d.IsDir() {
 			return nil
 		}
-		if !strings.HasSuffix(strings.ToLower(d.Name()), "c.json") {
+		if !IsConfigFileName(d.Name()) {
 			return nil
 		}
 
