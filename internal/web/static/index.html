@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Modbus TCP Simulator</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+
+<noscript><p class="noscript">This page needs JavaScript to talk to the simulator.</p></noscript>
+
+<main id="login" class="login" hidden>
+  <form id="login-form" class="login-box" autocomplete="off">
+    <h1>Modbus TCP Simulator</h1>
+    <p>This simulator is protected. Enter the access token it was started with.</p>
+    <label for="login-token">Access token</label>
+    <input id="login-token" type="password" autocomplete="current-password" spellcheck="false" required>
+    <p id="login-error" class="field-error" role="alert" hidden></p>
+    <button type="submit" class="btn btn-primary">Sign in</button>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header id="band" class="band" data-state="stopped">
+    <p class="band-title">Modbus TCP Simulator</p>
+    <div class="band-state">
+      <span class="lamp" aria-hidden="true"></span>
+      <div class="band-text">
+        <p id="state-word" class="state-word">Stopped</p>
+        <p id="state-detail" class="state-detail"></p>
+      </div>
+    </div>
+    <div class="band-actions">
+      <button id="start" type="button" class="btn btn-start">Start server</button>
+      <button id="stop" type="button" class="btn btn-stop" disabled>Stop server</button>
+    </div>
+  </header>
+
+  <div id="alert" class="alert" role="alert" hidden>
+    <p id="alert-text"></p>
+    <button id="alert-close" type="button" class="btn btn-quiet">Dismiss</button>
+  </div>
+
+  <div class="layout">
+    <div class="side">
+      <section class="panel" aria-labelledby="profiles-h">
+        <div class="panel-head">
+          <h2 id="profiles-h">Profiles</h2>
+          <button id="rescan" type="button" class="btn btn-small">Rescan</button>
+        </div>
+        <div class="panel-tools" id="profile-filter-wrap" hidden>
+          <label class="visually-hidden" for="profile-filter">Filter profiles</label>
+          <input id="profile-filter" type="search" placeholder="Filter profiles" spellcheck="false">
+        </div>
+        <ul id="profile-list" class="profile-list"></ul>
+        <p id="profile-empty" class="empty" hidden></p>
+        <p id="profile-locked" class="note" hidden>Stop the server to switch profiles.</p>
+        <details id="invalid-wrap" class="invalid" hidden>
+          <summary id="invalid-summary"></summary>
+          <ul id="invalid-list"></ul>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="details-h">
+        <div class="panel-head">
+          <h2 id="details-h">Profile details</h2>
+        </div>
+        <dl id="details" class="kv"></dl>
+        <p id="details-empty" class="empty" hidden>Select a profile to see its settings.</p>
+        <form id="endpoint-form" class="endpoint-form" hidden>
+          <div class="field">
+            <label for="endpoint-address">Listen address</label>
+            <input id="endpoint-address" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" required>
+          </div>
+          <div class="field field-port">
+            <label for="endpoint-port">Port</label>
+            <input id="endpoint-port" type="number" min="1" max="65535" step="1" required>
+          </div>
+          <p class="note" id="endpoint-note">Applies until you select another profile. The profile file is not changed. Ports below 1024 usually need extra privileges.</p>
+          <p id="endpoint-error" class="field-error" role="alert" hidden></p>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-small">Apply endpoint</button>
+            <button type="button" id="endpoint-cancel" class="btn btn-small">Cancel</button>
+          </div>
+        </form>
+      </section>
+    </div>
+
+    <div class="main">
+    <section class="panel registers" aria-labelledby="registers-h">
+      <div class="panel-head">
+        <h2 id="registers-h">Register map</h2>
+        <a id="export-csv" class="btn btn-small" href="/api/export/registers.csv" download="register-map.csv">Download CSV</a>
+      </div>
+      <div class="panel-tools reg-tools">
+        <div class="field-inline">
+          <label for="reg-block">Block</label>
+          <select id="reg-block"></select>
+        </div>
+        <div class="field-inline grow">
+          <label class="visually-hidden" for="reg-filter">Filter by address or description</label>
+          <input id="reg-filter" type="search" placeholder="Filter by address or description" spellcheck="false">
+        </div>
+        <label class="check"><input id="reg-nonzero" type="checkbox"> Non-zero only</label>
+      </div>
+      <p class="note reg-hint">Select a value to change it. Registers take 0 to 65535, decimal or 0x hex. Enter applies, Escape cancels.</p>
+      <div id="reg-scroll" class="table-scroll" tabindex="0" role="region" aria-labelledby="registers-h">
+        <table id="reg-table" class="reg-table">
+          <thead>
+            <tr>
+              <th scope="col" class="col-addr">Address</th>
+              <th scope="col" class="col-hex">Hex</th>
+              <th scope="col" class="col-value">Value</th>
+              <th scope="col" class="col-desc">Description</th>
+            </tr>
+          </thead>
+          <tbody id="reg-body"></tbody>
+        </table>
+        <p id="reg-empty" class="empty" hidden></p>
+      </div>
+    </section>
+
+    <section class="panel traffic" aria-labelledby="traffic-h">
+      <div class="panel-head">
+        <h2 id="traffic-h">Traffic</h2>
+      </div>
+      <p id="traffic-empty" class="empty">Start the server to see traffic.</p>
+      <dl id="traffic" class="kv kv-num" hidden></dl>
+      <h3 id="conn-h">Connections</h3>
+      <p id="conn-empty" class="empty">No clients connected.</p>
+      <ul id="conn-list" class="conn-list" aria-labelledby="conn-h" hidden></ul>
+    </section>
+
+    <section class="panel log" aria-labelledby="log-h">
+      <div class="panel-head">
+        <h2 id="log-h">Log</h2>
+        <label class="check"><input id="log-follow" type="checkbox" checked> Follow new lines</label>
+        <a id="export-log" class="btn btn-small" href="/api/export/log" download="modbus-simulator.log">Download log</a>
+      </div>
+      <p id="log-skipped" class="note" hidden></p>
+      <div id="log-view" class="log-view" tabindex="0" role="log" aria-labelledby="log-h"></div>
+      <p id="log-empty" class="empty">Nothing logged yet.</p>
+    </section>
+    </div>
+  </div>
+
+  <footer class="foot">
+    <p id="status" class="status" role="status" aria-live="polite">Ready</p>
+    <p class="foot-meta"><span id="config-root"></span> <span id="version"></span></p>
+    <button id="logout" type="button" class="btn btn-quiet" hidden>Sign out</button>
+  </footer>
+</div>
+
+</body>
+</html>
